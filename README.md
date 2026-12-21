@@ -40,7 +40,16 @@ assert_eq!(decoded, 1234567890);
 
 ### No-std Usage
 
-The crate works in `no_std` environments by default:
+Use `Buffer` for a borrowed string without allocation. It works with or without default features.
+For the fastest path on `u32` and `u64`, pass the integer directly rather than widening it to `u128`:
+
+```rust
+let mut buf = base62::Buffer::new();
+assert_eq!(buf.format(1337_u64), "LZ");
+assert_eq!(buf.format_alternative(1337_u64), "lz");
+```
+
+Use `encode_bytes` to write into your own byte slice:
 
 ```rust
 #![no_std]
@@ -74,20 +83,25 @@ The library is optimized for both encoding and decoding performance:
 ### Comparing performance
 
 The `by_digits` Criterion group measures both alphabets at every width from 1 to
-22 digits, plus mixed-length inputs. Each iteration processes 128 seeded,
+22 digits, plus mixed-length inputs. `encode` measures `encode_bytes` and `buffer`
+measures `Buffer::format` (or their alternative-alphabet equivalents), both consuming
+the written byte slice. Each iteration processes 128 seeded,
 precomputed inputs. Criterion reports time per 128-value batch and throughput in
 values per second; divide the batch time by 128 to obtain time per value.
 Random-number generation, allocation, and input destruction are outside these
 core-operation timings.
-Both runs must use identical corpus generation; regenerate baselines whenever
-benchmark inputs change.
+
+The independently seeded `by_type` group compares the same encoders with `u32`
+and `u64` inputs. It draws widths uniformly (1–6 and 1–11 digits respectively),
+then samples a value within the chosen width and the integer type's range.
+Regenerate baselines when the inputs, their memory layout, or measured operations change.
 
 Record a baseline before changing the implementation, then compare against it:
 
 ```sh
-cargo +stable bench --bench base62 -- by_digits --save-baseline before
+cargo +stable bench --bench base62 -- 'by_digits|by_type' --save-baseline before
 # After changing the implementation:
-cargo +stable bench --bench base62 -- by_digits --baseline before
+cargo +stable bench --bench base62 -- 'by_digits|by_type' --baseline before
 ```
 
 Use the same compiler, build flags, and CPU affinity for both runs, without other

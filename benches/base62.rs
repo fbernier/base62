@@ -316,6 +316,49 @@ pub fn criterion_benchmark(c: &mut Criterion) {
     group.finish();
 }
 
+fn benchmark_encoders<T: Copy + Into<u128>, const ALTERNATIVE: bool>(
+    group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
+    label: &str,
+    inputs: &[T],
+) {
+    group.bench_with_input(BenchmarkId::new("encode", label), inputs, |b, inputs| {
+        let mut buf = [0; 22];
+        b.iter(|| {
+            for &num in inputs {
+                let result = if ALTERNATIVE {
+                    encode_alternative_bytes(black_box(num), black_box(&mut buf))
+                } else {
+                    encode_bytes(black_box(num), black_box(&mut buf))
+                };
+                black_box(&buf[..result.unwrap()]);
+            }
+        });
+    });
+    group.bench_with_input(BenchmarkId::new("buffer", label), inputs, |b, inputs| {
+        let mut buf = base62::Buffer::new();
+        b.iter(|| {
+            for &num in inputs {
+                let result = if ALTERNATIVE {
+                    black_box(&mut buf).format_alternative(black_box(num))
+                } else {
+                    black_box(&mut buf).format(black_box(num))
+                };
+                black_box(result.as_bytes());
+            }
+        });
+    });
+}
+
+fn sample_width(rng: &mut StdRng, width: u32, max: u128) -> u128 {
+    let low = if width == 1 {
+        0
+    } else {
+        62_u128.pow(width - 1)
+    };
+    let high = 62_u128.checked_pow(width).map_or(max, |p| (p - 1).min(max));
+    rng.random_range(low..=high)
+}
+
 // Precompute identical corpora for both alphabets and every run. No allocation,
 // random-number generation, or String destruction is included in these timings.
 fn benchmark_by_digits<const ALTERNATIVE: bool>(c: &mut Criterion) {
@@ -330,21 +373,15 @@ fn benchmark_by_digits<const ALTERNATIVE: bool>(c: &mut Criterion) {
 
     // Zero selects a shuffled mix of lengths, exposing branch-prediction costs.
     for digits in 0..=22_u32 {
-        let inputs: [(u128, [u8; 22], usize); INPUTS] = core::array::from_fn(|_| {
+        let inputs: [u128; INPUTS] = core::array::from_fn(|_| {
             let width = if digits == 0 {
                 rng.random_range(1..=22)
             } else {
                 digits
             };
-            let low = if width == 1 {
-                0
-            } else {
-                62_u128.pow(width - 1)
-            };
-            let high = 62_u128
-                .checked_pow(width)
-                .map_or(u128::MAX, |power| power - 1);
-            let num = rng.random_range(low..=high);
+            sample_width(&mut rng, width, u128::MAX)
+        });
+        let encoded = inputs.map(|num| {
             let mut buf = [0; 22];
             let len = if ALTERNATIVE {
                 encode_alternative_bytes(num, &mut buf)
@@ -352,29 +389,17 @@ fn benchmark_by_digits<const ALTERNATIVE: bool>(c: &mut Criterion) {
                 encode_bytes(num, &mut buf)
             }
             .unwrap();
-            (num, buf, len)
+            (buf, len)
         });
         let label = if digits == 0 {
             "mixed".to_owned()
         } else {
             digits.to_string()
         };
-        group.bench_with_input(BenchmarkId::new("encode", &label), &inputs, |b, inputs| {
-            let mut buf = [0; 22];
+        benchmark_encoders::<_, ALTERNATIVE>(&mut group, &label, &inputs);
+        group.bench_with_input(BenchmarkId::new("decode", &label), &encoded, |b, inputs| {
             b.iter(|| {
-                for &(num, _, _) in inputs {
-                    let result = if ALTERNATIVE {
-                        encode_alternative_bytes(black_box(num), black_box(&mut buf))
-                    } else {
-                        encode_bytes(black_box(num), black_box(&mut buf))
-                    };
-                    black_box(result).unwrap();
-                }
-            });
-        });
-        group.bench_with_input(BenchmarkId::new("decode", &label), &inputs, |b, inputs| {
-            b.iter(|| {
-                for (_, buf, len) in inputs {
+                for (buf, len) in inputs {
                     let result = if ALTERNATIVE {
                         decode_alternative(black_box(&buf[..*len]))
                     } else {
@@ -385,6 +410,25 @@ fn benchmark_by_digits<const ALTERNATIVE: bool>(c: &mut Criterion) {
             });
         });
     }
+    group.finish();
+
+    let mut group = c.benchmark_group(if ALTERNATIVE {
+        "by_type/alternative"
+    } else {
+        "by_type/standard"
+    });
+    group.throughput(Throughput::Elements(INPUTS as u64));
+    let mut rng = StdRng::seed_from_u64(0x62795f74797065);
+    let small: [u32; INPUTS] = core::array::from_fn(|_| {
+        let width = rng.random_range(1..=6);
+        sample_width(&mut rng, width, u32::MAX as u128) as u32
+    });
+    let large: [u64; INPUTS] = core::array::from_fn(|_| {
+        let width = rng.random_range(1..=11);
+        sample_width(&mut rng, width, u64::MAX as u128) as u64
+    });
+    benchmark_encoders::<_, ALTERNATIVE>(&mut group, "u32", &small);
+    benchmark_encoders::<_, ALTERNATIVE>(&mut group, "u64", &large);
     group.finish();
 }
 
