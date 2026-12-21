@@ -1,6 +1,6 @@
 [package]
 name = "base62"
-version = "2.2.6"
+version = "2.3.0"
 authors = [
     "François Bernier <frankbernier@gmail.com>",
     "Chai T. Rex <ChaiTRex@users.noreply.github.com>",
